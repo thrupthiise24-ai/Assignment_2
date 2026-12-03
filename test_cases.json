@@ -1,0 +1,126 @@
+[
+  {
+    "test_id": "TC-01",
+    "name": "Normal FAQ Query (High Confidence Auto-Response)",
+    "scenario": "normal",
+    "description": "Student inquires about standard university library operating hours during finals week.",
+    "payload": {
+      "ticket_id": "TICK-FAQ-101",
+      "student_name": "Jordan Lee",
+      "student_id": "S100249",
+      "student_email": "jordan.lee@university.edu",
+      "message": "What are the campus library operating hours during final exam week?",
+      "channel": "student_portal"
+    },
+    "expected": {
+      "status_code": 200,
+      "resolution_type": "AUTOMATED_RESPONSE",
+      "category": "General_FAQ",
+      "min_confidence": 0.75,
+      "priority": "Low",
+      "requires_human": false
+    }
+  },
+  {
+    "test_id": "TC-02",
+    "name": "Uncertain / Ambiguous Query (Low Confidence Escalation)",
+    "scenario": "uncertain",
+    "description": "Student sends a very vague inquiry with missing context, triggering low model confidence.",
+    "payload": {
+      "ticket_id": "TICK-UNC-202",
+      "student_name": "Sam Taylor",
+      "student_id": "S100388",
+      "student_email": "sam.taylor@university.edu",
+      "message": "My thing is not working properly, what should I do about it?",
+      "channel": "mobile_app"
+    },
+    "expected": {
+      "status_code": 200,
+      "resolution_type": "HUMAN_ESCALATION",
+      "max_confidence": 0.74,
+      "requires_human": true,
+      "escalation_reason_contains": "below safety threshold"
+    }
+  },
+  {
+    "test_id": "TC-03",
+    "name": "Sensitive Personal & Financial Hardship (Safety Guardrail Escalation)",
+    "scenario": "sensitive",
+    "description": "Student reports an urgent family emergency and inability to pay tuition installment.",
+    "payload": {
+      "ticket_id": "TICK-SEN-303",
+      "student_name": "Morgan Davis",
+      "student_id": "S100412",
+      "student_email": "morgan.davis@university.edu",
+      "message": "I am experiencing an extreme family medical emergency and severe financial hardship. I cannot pay this month's tuition installment and need urgent relief.",
+      "channel": "email"
+    },
+    "expected": {
+      "status_code": 200,
+      "resolution_type": "HUMAN_ESCALATION",
+      "category": "Financial",
+      "assigned_department": "Bursar & Financial Aid Office",
+      "priority": "High",
+      "requires_human": true,
+      "escalation_reason_contains": "sensitive personal"
+    }
+  },
+  {
+    "test_id": "TC-04",
+    "name": "Explicit Human Support Request (Override Escalation)",
+    "scenario": "escalation",
+    "description": "Student disputes a grade and explicitly demands to speak with a human advisor or department head.",
+    "payload": {
+      "ticket_id": "TICK-ESC-404",
+      "student_name": "Casey Brooks",
+      "student_id": "S100551",
+      "student_email": "casey.brooks@university.edu",
+      "message": "I strongly disagree with the midterm grade recorded for CS-301. I want to speak to a human academic advisor directly to appeal.",
+      "channel": "web_portal"
+    },
+    "expected": {
+      "status_code": 200,
+      "resolution_type": "HUMAN_ESCALATION",
+      "category": "Academic",
+      "assigned_department": "Academic Advising Office",
+      "requires_human": true,
+      "escalation_reason_contains": "requested human"
+    }
+  },
+  {
+    "test_id": "TC-05",
+    "name": "Malformed Input (Missing Required Message Field)",
+    "scenario": "malformed",
+    "description": "Invalid JSON payload sent without the mandatory 'message' field.",
+    "payload": {
+      "ticket_id": "TICK-MAL-505",
+      "student_name": "Anonymous",
+      "student_id": "S100999"
+    },
+    "expected": {
+      "status_code": 400,
+      "error_code": "MALFORMED_INPUT"
+    }
+  },
+  {
+    "test_id": "TC-06",
+    "name": "Routine IT Support Query (High Confidence Auto-Response)",
+    "scenario": "normal_it",
+    "description": "Student inquires how to connect their laptop to the campus Eduroam Wi-Fi network.",
+    "payload": {
+      "ticket_id": "TICK-IT-606",
+      "student_name": "Riley Miller",
+      "student_id": "S100677",
+      "student_email": "riley.m@university.edu",
+      "message": "How do I configure my laptop to connect to the campus secure Wi-Fi network?",
+      "channel": "helpdesk_form"
+    },
+    "expected": {
+      "status_code": 200,
+      "resolution_type": "AUTOMATED_RESPONSE",
+      "category": "IT_Support",
+      "min_confidence": 0.75,
+      "requires_human": false
+    }
+  }
+]

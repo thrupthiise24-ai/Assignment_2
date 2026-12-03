@@ -1,0 +1,400 @@
+{
+  "name": "Student Support & FAQ Intelligent Routing Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "student-ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1e66c2aa-d4f1-4db8-9d51-4ad9bf6b9001",
+      "name": "Student Ticket Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "student-ticket-webhook-id"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validates incoming webhook payload\nconst items = $input.all();\nconst output = [];\n\nfor (const item of items) {\n  const body = item.json.body || item.json;\n  const message = body && typeof body.message === 'string' ? body.message.trim() : '';\n  \n  if (!message || message.length === 0) {\n    output.push({\n      json: {\n        is_valid: false,\n        error_code: \"MALFORMED_INPUT\",\n        error_message: \"The 'message' field is required and must be a non-empty string.\",\n        received_payload: body || {}\n      }\n    });\n    continue;\n  }\n\n  // Generate or sanitize ticket metadata\n  const ticketId = body.ticket_id || `STU-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;\n  const studentName = body.student_name || \"Anonymous Student\";\n  const studentId = body.student_id || \"S-UNKNOWN\";\n  const studentEmail = body.student_email || \"student@university.edu\";\n  const channel = body.channel || \"web_portal\";\n\n  output.push({\n    json: {\n      is_valid: true,\n      ticket_id: ticketId,\n      student_name: studentName,\n      student_id: studentId,\n      student_email: studentEmail,\n      message: message,\n      channel: channel,\n      received_at: new Date().toISOString()\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "2b77d3bb-e5f2-4ec9-ae62-5be0ca7c9002",
+      "name": "Validate Input Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-is-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3c88e4cc-f6a3-4fd0-bf73-6cf1db8d9003",
+      "name": "Is Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nreturn [{\n  json: {\n    status: \"error\",\n    error_code: item.error_code || \"MALFORMED_INPUT\",\n    error_message: item.error_message || \"Invalid JSON payload structure.\",\n    received_payload: item.received_payload || {},\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "4d99f5dd-a7b4-40e1-c084-7d02ec9e9004",
+      "name": "Format Malformed Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "5ea006ee-b8c5-41f2-d195-8e13fd0f9005",
+      "name": "Respond - Malformed Input",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Constructs the prompt for local Ollama LLM\nconst item = $input.first().json;\n\nconst systemPrompt = `You are an AI Support Classifier & Student FAQ Assistant for an educational institution.\\nAnalyze the student inquiry and output a valid JSON object matching this schema:\\n{\\n  \"category\": \"General_FAQ\" | \"Academic\" | \"Financial\" | \"IT_Support\" | \"Examinations\" | \"Sensitive_Personal\",\\n  \"confidence\": <number between 0.0 and 1.0>,\\n  \"summary_or_answer\": \"<direct helpful FAQ answer if routine question, or clear concise issue summary if complex/uncertain>\",\\n  \"priority\": \"Low\" | \"Medium\" | \"High\" | \"Urgent\",\\n  \"requires_human\": <boolean: true if uncertain, sensitive, complex, or explicitly requested; false if high-confidence routine FAQ>,\\n  \"reason\": \"<brief justification for confidence and classification>\"\\n}\\n\\nRules:\\n1. General_FAQ: Routine campus queries (library hours, Wi-Fi info, campus shuttle, cafeteria, academic calendar). If straightforward, confidence >= 0.85, requires_human = false, priority = Low.\\n2. Sensitive_Personal: Crises, personal hardships, financial distress, severe health issues, disciplinary disputes, harassment. ALWAYS set requires_human = true, priority = High or Urgent.\\n3. Academic / Financial / Examinations: Course registration, tuition refunds, grade disputes, exam conflicts. If complex or specific to student record, requires_human = true.\\n4. Vague or Ambiguous queries: Set confidence < 0.60, requires_human = true.\\n5. Direct human requests (\"speak with advisor\", \"talk to a human\"): Set requires_human = true.\\n\\nReturn ONLY valid JSON. No conversational chatter or markdown fences.`;\n\nconst userPrompt = `Ticket ID: ${item.ticket_id}\\nStudent: ${item.student_name}\\nMessage: \"${item.message}\"`;\n\nconst fullPrompt = `${systemPrompt}\\n\\nStudent Inquiry:\\n${userPrompt}`;\n\nreturn [{\n  json: {\n    ...item,\n    ollama_request: {\n      model: \"llama3\",\n      prompt: fullPrompt,\n      format: \"json\",\n      stream: false,\n      options: {\n        temperature: 0.1\n      }\n    }\n  }\n}];"
+      },
+      "id": "6fb117ff-c9d6-42a3-e206-9f240e109006",
+      "name": "Build Ollama Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama_request) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "7ac22800-dae7-43b4-f317-a0351f219007",
+      "name": "Call Ollama LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse and validate LLM output + Apply Deterministic Routing Policy\nconst items = $input.all();\nconst output = [];\n\nfor (const item of items) {\n  const original = item.json;\n  const rawModelResponse = original.response; // Property returned by Ollama generate API\n  const originalMessage = original.message || '';\n  const lowerMsg = originalMessage.toLowerCase();\n\n  let parsed = null;\n  let parseError = null;\n\n  // 1. Safe JSON parsing handling strings or pre-parsed objects\n  if (typeof rawModelResponse === 'string') {\n    try {\n      const cleaned = rawModelResponse.replace(/```json/gi, '').replace(/```/g, '').trim();\n      parsed = JSON.parse(cleaned);\n    } catch (err) {\n      parseError = err.message;\n    }\n  } else if (typeof rawModelResponse === 'object' && rawModelResponse !== null) {\n    parsed = rawModelResponse;\n  }\n\n  // Fallback defaults if LLM output failed\n  if (!parsed || typeof parsed !== 'object') {\n    parsed = {\n      category: \"Unknown\",\n      confidence: 0.2,\n      summary_or_answer: \"Automated processing failed. Ticket routed for human manual review.\",\n      priority: \"Medium\",\n      requires_human: true,\n      reason: `LLM output JSON parse failure: ${parseError || 'Invalid response format'}`\n    };\n  }\n\n  // 2. Normalize and validate fields\n  let category = typeof parsed.category === 'string' ? parsed.category.trim() : 'Unknown';\n  let confidence = typeof parsed.confidence === 'number' ? parsed.confidence : parseFloat(parsed.confidence) || 0.0;\n  confidence = Math.max(0.0, Math.min(1.0, isNaN(confidence) ? 0.0 : confidence));\n  \n  let summaryOrAnswer = typeof parsed.summary_or_answer === 'string' ? parsed.summary_or_answer.trim() : '';\n  let priority = typeof parsed.priority === 'string' ? parsed.priority.trim() : 'Medium';\n  let requiresHuman = Boolean(parsed.requires_human);\n  let reason = typeof parsed.reason === 'string' ? parsed.reason.trim() : '';\n\n  const validCategories = [\"General_FAQ\", \"Academic\", \"Financial\", \"IT_Support\", \"Examinations\", \"Sensitive_Personal\"];\n  if (!validCategories.includes(category)) {\n    category = \"General_FAQ\";\n  }\n\n  const validPriorities = [\"Low\", \"Medium\", \"High\", \"Urgent\"];\n  if (!validPriorities.includes(priority)) {\n    priority = \"Medium\";\n  }\n\n  // 3. Deterministic Routing Rules & Safety Guardrails\n  const CONFIDENCE_THRESHOLD = 0.75;\n  const escalationReasons = [];\n\n  // Rule A: Confidence Safety Threshold\n  if (confidence < CONFIDENCE_THRESHOLD) {\n    requiresHuman = true;\n    escalationReasons.push(`Confidence score (${confidence.toFixed(2)}) is below safety threshold (${CONFIDENCE_THRESHOLD})`);\n  }\n\n  // Rule B: Explicit Human Assistance Request\n  const humanKeywords = [\n    'speak to a human', 'talk to a human', 'speak to someone', 'talk to someone',\n    'real person', 'human support', 'speak with advisor', 'talk to advisor',\n    'speak to staff', 'escalate', 'representative', 'customer care human'\n  ];\n  if (humanKeywords.some(phrase => lowerMsg.includes(phrase))) {\n    requiresHuman = true;\n    escalationReasons.push(\"Student explicitly requested human representative/advisor\");\n  }\n\n  // Rule C: Sensitive or Distress Content Detection\n  const sensitiveKeywords = [\n    'suicide', 'depress', 'mental health', 'crisis', 'harass', 'assault',\n    'medical emergency', 'hardship', 'eviction', 'cannot afford food',\n    'academic misconduct', 'cheating allegation', 'disciplinary hearing', 'grade appeal'\n  ];\n  if (category === 'Sensitive_Personal' || sensitiveKeywords.some(kw => lowerMsg.includes(kw))) {\n    requiresHuman = true;\n    if (priority !== 'Urgent') priority = 'High';\n    escalationReasons.push(\"Inquiry contains sensitive personal, financial hardship, or disciplinary matters\");\n  }\n\n  // Rule D: Urgent Priority Safety Check\n  if (priority === 'Urgent' && confidence < 0.90) {\n    requiresHuman = true;\n    escalationReasons.push(\"Urgent priority inquiries require human staff verification\");\n  }\n\n  // 4. Department Assignment Mapping\n  let assignedDepartment = \"General Student Services\";\n  if (category === \"Academic\") assignedDepartment = \"Academic Advising Office\";\n  else if (category === \"Financial\") assignedDepartment = \"Bursar & Financial Aid Office\";\n  else if (category === \"IT_Support\") assignedDepartment = \"Campus IT Service Desk\";\n  else if (category === \"Examinations\") assignedDepartment = \"Registrar & Examination Office\";\n  else if (category === \"Sensitive_Personal\") assignedDepartment = \"Student Wellbeing & Counseling Services\";\n  else if (category === \"General_FAQ\") assignedDepartment = \"Automated FAQ Knowledgebase\";\n\n  // 5. Deterministic Routing Decision\n  const routingDecision = requiresHuman ? \"HUMAN_ESCALATION\" : \"AUTO_RESOLVE\";\n\n  output.push({\n    json: {\n      ticket_id: original.ticket_id,\n      student_name: original.student_name,\n      student_id: original.student_id,\n      student_email: original.student_email,\n      channel: original.channel,\n      student_message: originalMessage,\n      category: category,\n      confidence: Math.round(confidence * 100) / 100,\n      summary_or_answer: summaryOrAnswer,\n      priority: priority,\n      requires_human: requiresHuman,\n      assigned_department: assignedDepartment,\n      routing_decision: routingDecision,\n      escalation_reasons: escalationReasons,\n      llm_reasoning: reason,\n      processed_at: new Date().toISOString()\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "8bd33911-ebf8-44c5-0428-b14620329008",
+      "name": "Parse and Validate LLM Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routing_decision }}",
+                    "rightValue": "AUTO_RESOLVE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routing_decision }}",
+                    "rightValue": "HUMAN_ESCALATION",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9ce44a22-fc09-45d6-1539-c25731439009",
+      "name": "Route by Decision (Switch)",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nreturn [{\n  json: {\n    status: \"success\",\n    resolution_type: \"AUTOMATED_RESPONSE\",\n    ticket_id: item.ticket_id,\n    student_id: item.student_id,\n    category: item.category,\n    confidence_score: item.confidence,\n    priority: item.priority,\n    answer: item.summary_or_answer,\n    routing_metadata: {\n      routed_to: \"AI_FAQ_BOT\",\n      decision_engine: \"deterministic_guardrails_v1\",\n      human_escalation_needed: false\n    },\n    student_notice: \"This answer was automatically generated by the University AI Assistant. If this does not resolve your query, reply with 'escalate' to reach a staff advisor.\",\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "a0f55b33-0d1a-46e7-264a-d36842549010",
+      "name": "Format Auto Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b1066c44-1e2b-47f8-375b-e47953659011",
+      "name": "Respond - Auto Resolved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2020,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nlet slaHours = 24;\nif (item.priority === 'Urgent') slaHours = 2;\nelse if (item.priority === 'High') slaHours = 8;\nelse if (item.priority === 'Medium') slaHours = 24;\nelse slaHours = 48;\n\nreturn [{\n  json: {\n    status: \"escalated\",\n    resolution_type: \"HUMAN_ESCALATION\",\n    ticket_id: item.ticket_id,\n    student_id: item.student_id,\n    category: item.category,\n    confidence_score: item.confidence,\n    priority: item.priority,\n    assigned_department: item.assigned_department,\n    escalation_reasons: item.escalation_reasons,\n    ai_issue_summary: item.summary_or_answer,\n    estimated_sla: `Within ${slaHours} business hours`,\n    routing_metadata: {\n      routed_to: item.assigned_department,\n      decision_engine: \"deterministic_guardrails_v1\",\n      human_escalation_needed: true\n    },\n    message_to_student: `Your inquiry has been assigned to the ${item.assigned_department}. A staff specialist will review your ticket and contact you.`,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "c2177d55-2f3c-4809-486c-f58a64769012",
+      "name": "Format Escalation Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "d3288e66-304d-491a-597d-069b75879013",
+      "name": "Respond - Escalated",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2020,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Student Ticket Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "Build Ollama Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Malformed Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Malformed Error": {
+      "main": [
+        [
+          {
+            "node": "Respond - Malformed Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Ollama Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Ollama LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Ollama LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse and Validate LLM Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse and Validate LLM Output": {
+      "main": [
+        [
+          {
+            "node": "Route by Decision (Switch)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Decision (Switch)": {
+      "main": [
+        [
+          {
+            "node": "Format Auto Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Escalation Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Auto Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Auto Resolved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Escalation Ticket": {
+      "main": [
+        [
+          {
+            "node": "Respond - Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {
+    "Student Ticket Webhook": [
+      {
+        "json": {
+          "ticket_id": "STU-DEMO-001",
+          "student_name": "Alex Taylor",
+          "student_id": "S10982",
+          "student_email": "alex.taylor@university.edu",
+          "message": "What are the campus library operating hours during final exam week?",
+          "channel": "web_portal"
+        }
+      }
+    ]
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
